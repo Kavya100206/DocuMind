@@ -550,7 +550,7 @@ def search_chunks_fast(
             enriched_chunk["hybrid_score"] = result["hybrid_score"]
         enriched.append(enriched_chunk)
 
-    return enriched
+    return enriched[:k]
 
 
 def get_context_for_llm(
