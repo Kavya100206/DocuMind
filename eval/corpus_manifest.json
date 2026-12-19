@@ -1,0 +1,74 @@
+{
+  "index_path": "/Users/kavya/Documents/SCALER/Projects/DocuMind/eval/index/faiss_index",
+  "chunking": {
+    "function": "app.services.chunking_service.chunk_by_sections",
+    "CHUNK_SIZE": 600,
+    "CHUNK_OVERLAP": 200
+  },
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_dimension": 384,
+  "documents": [
+    {
+      "short_name": "rbi_annual_report",
+      "doc_id": "194a98b3-cf09-4fde-8d6a-34cb29e97278",
+      "filename": "194a98b3-cf09-4fde-8d6a-34cb29e97278_0ANNUALREPORT202425DA4AE08189C848C8846718B080F2A0A9.pdf",
+      "pdf_sha256": "67e3cbdf4d626692ed9a903680d1804ebdee0c6b59ae33a9012d150edbb14178",
+      "total_pages": 318,
+      "non_empty_pages": 310,
+      "chunk_count": 3319,
+      "language": "en",
+      "devanagari_chars": 0,
+      "total_chars": 1089902,
+      "avg_chunk_chars": 376.7
+    },
+    {
+      "short_name": "batch28_curriculum",
+      "doc_id": "200474db-7b28-4d55-a940-3e7fff0bc9f6",
+      "filename": "200474db-7b28-4d55-a940-3e7fff0bc9f6__Batch'28__Curriculum.pdf",
+      "pdf_sha256": "6c5714898935860e46f22be182dee42fe55be9bc90f3981f0416fcaac2f1f43a",
+      "total_pages": 1,
+      "non_empty_pages": 1,
+      "chunk_count": 30,
+      "language": "en",
+      "devanagari_chars": 0,
+      "total_chars": 5473,
+      "avg_chunk_chars": 229.6
+    },
+    {
+      "short_name": "orbitmind_proposal",
+      "doc_id": "08db4feb-5a5a-4e66-9890-2f86228dbd19",
+      "filename": "08db4feb-5a5a-4e66-9890-2f86228dbd19_AB_OrbitMind_AdvancedML_Proposal.pdf",
+      "pdf_sha256": "7b50eb85d3bb19c24c3916883c8b27088b18c5ce63a0ca4153f9b9ea32db50cb",
+      "total_pages": 6,
+      "non_empty_pages": 6,
+      "chunk_count": 22,
+      "language": "en",
+      "devanagari_chars": 0,
+      "total_chars": 5822,
+      "avg_chunk_chars": 267.3
+    },
+    {
+      "short_name": "anomaly2_b",
+      "doc_id": "9929b44f-9858-4430-94dd-516c52c14239",
+      "filename": "9929b44f-9858-4430-94dd-516c52c14239_Anomaly2_B.pdf",
+      "pdf_sha256": "6f90111a92c28a68a887bf64eaf410aa4f0d089b5f43e7f3a7fa70dce435fd86",
+      "total_pages": 6,
+      "non_empty_pages": 6,
+      "chunk_count": 24,
+      "language": "en",
+      "devanagari_chars": 0,
+      "total_chars": 1778,
+      "avg_chunk_chars": 73.2
+    }
+  ],
+  "totals": {
+    "documents": 4,
+    "total_pages": 331,
+    "non_empty_pages": 323,
+    "total_chunks": 3395
+  },
+  "eval_index_hashes": {
+    "eval/index/faiss_index.index": "8cad2468604d1c4485c12c5cfab551570726a81e6c775636cf8dee14dd850f3c",
+    "eval/index/faiss_index.meta": "4e74c3e8c8dabf5908f2cd16387bdd50144b7edf3bfaaa5296ae5f21918ca56c"
+  }
+}

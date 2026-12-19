@@ -73,6 +73,7 @@ class Settings(BaseSettings):
 
     # Retrieval Settings
     TOP_K_RESULTS: int = 20       # Increased for cross-document synthesis (was 50/4)
+    FAISS_CANDIDATE_K: int = 200  # Global FAISS candidates fetched before doc_id filter + BM25
     SIMILARITY_THRESHOLD: float = 0.05 # Relaxed threshold to allow more candidates through; was 0.02
     MAX_CHUNKS_PER_DOC: int = 30         # Max chunks any single doc contributes; was 20
     RERANKER_TOP_N: int = 8             # Sharper context for LLM; was 20
