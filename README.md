@@ -53,7 +53,8 @@ question but the specific fact is not present.
 - **Topical relevance gate + hedging detection** — additional layered checks that convert weak responses into structured refusals.
 
 ### Retrieval & Reasoning
-- **Hybrid Retrieval** — FAISS (65% semantic) + BM25 (35% lexical), reranked by a cross-encoder on the top 10. Lexical boosting for exact tokens, roman numerals, and section headers.
+- **Hybrid Retrieval** — FAISS (65% semantic) + BM25 (35% lexical), reranked by a cross-encoder on the top 10. Lexical boosting for exact tokens, roman numerals, and section headers. Uses a configurable `FAISS_CANDIDATE_K` pool (default `200`, env-overridable) before `document_id` filtering and BM25 fusion so smaller documents are not starved in mixed indexes.
+- **Bounded Fast-Path Retrieval** — `search_chunks_fast()` fetches `max(k, FAISS_CANDIDATE_K)` candidates and caps returned chunks at `k` (`enriched[:k]`), preventing unbounded candidate lists from reaching downstream grounding gates.
 - **Section-Aware Chunking** — preserves document structure (section headers, semantic blocks) instead of splitting on character count.
 - **LangGraph Agent Loop** — stateful directed graph; an LLM picks the retrieval tool (`vector_search` / `keyword_search` / `summarize_document`) and a downstream evaluator decides whether to answer, retry, or refuse.
 - **Conversational Memory + Query Rewriting** — session history feeds query rewriting to resolve pronouns and implicit references before retrieval.
@@ -121,8 +122,8 @@ Refusal Gate     = Topical Relevance → Hedging Detection → Qualifier-Distanc
 - **Hard Refusal Contract** — When any grounding gate trips, the response is structurally a refusal: `has_answer=false`, `confidence=0.0`, `citations=[]`, refusal message localized to the user's language. This is what prevents the system from fabricating answers when chunks are weak. See [docs/TECHNICAL.md §2.A](docs/TECHNICAL.md#a-hard-refusal-contract--the-load-bearing-decision) for the full rationale.
 - **Qualifier-Distance Grounding** — The most realistic hallucination failure isn't off-topic queries; it's queries whose vocabulary appears in the chunks but whose specific fact does not (the I3 "rural rollout date" trap). A heuristic check fires when the answer asserts strong grounding ("explicitly stated", "according to the report") and verifies that ≥66% of question qualifiers cluster within ~100 chars of the cited date in the actual chunks. Failure → hard refusal.
 - **Dual Retrieval Execution** — Searches run against both the user's raw query and the rewritten standalone query; results are merged for maximum coverage.
-- **Weighted Hybridization** — Vector and lexical scores are normalized to a consistent scale and merged 65% semantic / 35% lexical.
-- **Lazy-Loaded Cross-Encoders** — Cross-encoder models are loaded on demand and applied only to the top 10 merged candidates, keeping retrieval latency ~120ms.
+- **Weighted Hybridization** — Vector and lexical scores are normalized to a consistent scale and merged 65% semantic / 35% lexical over a configurable `FAISS_CANDIDATE_K` candidate pool (default `200`, raised from `40`).
+- **Lazy-Loaded Cross-Encoders** — Cross-encoder models are loaded on demand and applied only to the top 10 merged candidates (returning `RERANKER_TOP_N = 8`), keeping warmed retrieval latency ~80–120ms.
 - **Ephemeral FAISS Strategy** — The FAISS index is rebuilt from the persistent PostgreSQL chunk store on startup if missing, so vector state is always deterministically synchronized with relational metadata.
 
 ---
@@ -188,6 +189,79 @@ lives in [`tests/test_cases.md`](tests/test_cases.md).
 
 ---
 
+## Retrieval Evaluation
+
+DocuMind includes an offline, reproducible retrieval evaluation harness under
+[`eval/`](eval/README.md) that benchmarks the current `chunk_by_sections`
+pipeline (`CHUNK_SIZE=600`, `CHUNK_OVERLAP=200`) directly against retrieval
+functions using raw queries scoped to a single `document_id` (no LLM query
+rewriting and no Groq/Postgres calls).
+
+### Evaluation Corpus & Gold Set
+
+- **Corpus:** 4 PDFs, 331 total pages (323 non-empty), 3,395 chunks built in an
+  isolated index (`eval/index/`), leaving `data/` untouched: RBI Annual Report
+  2024–25 (3,319 chunks), Batch 28 Curriculum (30 chunks), OrbitMind Proposal
+  (22 chunks), and Anomaly2_B (24 chunks). Resumes are excluded; no Hindi PDF
+  exists in the repo, so Hindi retrieval eval is pending.
+- **Frozen Gold Set (`eval/gold.jsonl`):** 64 queries — 48 answerable
+  (12 direct lookup, 12 paraphrased, 12 multi-part, 12 numeric/exact-term)
+  and 16 unanswerable (10 original + 6 near-miss traps). Every span is copied
+  verbatim from extracted PDF text (tested by `pytest`) with no chunk IDs
+  stored; spans map to chunks by `>= 0.70` token overlap at eval time.
+- **Metrics:** Fractional and strict `Recall@k`, `Precision@k`, `MRR`, binary
+  `nDCG@10`, percentile bootstrap 95% confidence intervals, and paired
+  bootstrap significance tests (10,000 resamples).
+
+### Candidate Pool Fix (`FAISS_CANDIDATE_K`: 40 -> 200)
+
+Failure analysis showed that fetching only global top-40 FAISS candidates
+before filtering to `document_id` starved smaller documents down to 1–3 chunks
+and cut BM25 off from exact-match RBI chunks. In addition,
+`search_chunks_fast()` previously shrank `k=20` requests down to 20 candidates
+and returned all filtered candidates unsliced instead of capping at `k`.
+
+Verified before/after results (`eval/fix_results.md`, post 5-query warmup;
+`R@10*` for `hybrid_rerank` is capped at 8 returned chunks by `RERANKER_TOP_N=8`):
+
+| Configuration & Change | Scope | R@5 | MRR | nDCG@10 | Avg ms |
+|---|---|---:|---:|---:|---:|
+| `hybrid_rerank` (`k=40 -> 200`) | RBI Annual Report (N=24, 3,319c) | `0.854 -> 0.854` | `0.740 -> 0.740` | `0.560 -> 0.611` | `105.1 -> 80.5` |
+| `hybrid_rerank` (`k=40 -> 200`) | Overall (N=48, 4 docs) | `0.854 -> 0.917` | `0.688 -> 0.725` | `0.603 -> 0.671` | `101.2 -> 81.5` |
+| `hybrid_rerank` (`k=40 -> 200`) | 3 Small Docs (N=24) | `0.854 -> 0.979` | `0.637 -> 0.710` | `0.646 -> 0.732` | `97.2 -> 82.4` |
+| `hybrid_no_rerank` (`orig k=20 -> 200`) | RBI Annual Report (N=24, 3,319c) | `0.771 -> 0.896` | `0.689 -> 0.771` | `0.480 -> 0.648` | `24.6 -> 12.2` |
+| `hybrid_no_rerank` (`k=40 -> 200`) | Overall (N=48, 4 docs) | `0.854 -> 0.938` | `0.693 -> 0.759` | `0.604 -> 0.696` | `6.6 -> 9.6` |
+| `hybrid_no_rerank` (`k=40 -> 200`) | 3 Small Docs (N=24) | `0.854 -> 0.979` | `0.623 -> 0.748` | `0.620 -> 0.745` | `6.0 -> 6.9` |
+
+Paired bootstrap significance (alpha = 0.05): `nDCG@10` improved significantly
+for `hybrid_rerank` on the RBI report (`+0.050`, `p = 0.0132`) and for
+`hybrid_no_rerank` on the 3 small documents (`+0.125`, `p = 0.0486`). Most
+`R@5` and `MRR` differences at N=24 per subset are not statistically
+significant. Offline refusal gates (Gates #1, #2, #2.5) saw false refusals on
+answerable queries fall from `17/48` to `13/48` (pre-truncation); live
+LLM-backed `/api/ask` gates (#3 hedging and #4 grounding) are not covered by
+the offline harness.
+
+### Running the Evaluation Suite
+
+```bash
+# Build the isolated eval index under eval/index/ (does not touch data/)
+python eval/build_eval_index.py
+
+# Run all 15 eval unit and regression tests
+pytest -v eval/
+
+# Reproduce the 4-config benchmark and candidate-k comparison
+python eval/run_eval.py
+python eval/run_fix.py
+```
+
+Full methodology, assumptions, failure clusters, and reproduction details are
+documented in [`eval/README.md`](eval/README.md), [`eval/results.md`](eval/results.md),
+[`eval/failures.md`](eval/failures.md), and [`eval/NOTES.md`](eval/NOTES.md).
+
+---
+
 ## Getting Started
 
 ### Prerequisites
@@ -202,6 +276,7 @@ lives in [`tests/test_cases.md`](tests/test_cases.md).
 2. Create and activate a Python virtual environment.
 3. Install dependencies: `pip install -r requirements.txt`
 4. Copy `.env.example` to `.env` and configure your database and API keys.
+   - Optional: set `FAISS_CANDIDATE_K` (default `200`) to tune the global FAISS candidate pool fetched before `document_id` filtering and BM25 fusion (set to `40` to restore the previous pool size).
 
 ### Running the Server
 
