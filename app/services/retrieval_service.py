@@ -270,7 +270,7 @@ def search_chunks(
     # faiss_service.search() returns the top-k results already sorted
     # We fetch a wide net of 25 candidates, then let BM25 + Reranker prune it down 
     # to the TOP_K_RESULTS (10) for the LLM.
-    raw_results = faiss_service.search(query_text=query, k=40)
+    raw_results = faiss_service.search(query_text=query, k=settings.FAISS_CANDIDATE_K)
 
     if not raw_results:
         return []
@@ -489,7 +489,7 @@ def search_chunks_fast(
         )
 
     # Default to finding 25 raw candidates if the caller just passes default `k=10`
-    search_k = 40 if k <= 10 else k
+    search_k = max(k, settings.FAISS_CANDIDATE_K)
     raw_results = faiss_service.search(query_text=query, k=search_k)
     
     if not raw_results:
