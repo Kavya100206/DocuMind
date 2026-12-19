@@ -2,10 +2,11 @@
 
 A grounded question-answering agent for PDF document repositories. DocuMind
 combines a hybrid retrieval pipeline (FAISS + BM25 + cross-encoder reranking)
-with a LangGraph agentic loop and a hard refusal contract that guarantees
-the system never answers from outside the user's selected PDF. Multilingual
+with a LangGraph agentic loop and a hard refusal contract that enforces that
+the system answers only from the user's selected PDF or refuses. Multilingual
 (English + Hindi), Drive-integrated, and instrumented end-to-end with an
-observability panel and a retrieval trace mode.
+observability panel and a retrieval trace mode. See
+[Retrieval Evaluation](#retrieval-evaluation) for offline benchmark results.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/release/python-3110/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat&logo=fastapi)](https://fastapi.tiangolo.com/)
@@ -17,10 +18,6 @@ observability panel and a retrieval trace mode.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ---
-
-## Live Demo
-
-- Live: [https://web-production-6f28c.up.railway.app/ui](https://web-production-ca26c.up.railway.app/ui)
 
 ## The Problem
 
@@ -53,7 +50,7 @@ question but the specific fact is not present.
 - **Topical relevance gate + hedging detection** — additional layered checks that convert weak responses into structured refusals.
 
 ### Retrieval & Reasoning
-- **Hybrid Retrieval** — FAISS (65% semantic) + BM25 (35% lexical), reranked by a cross-encoder on the top 10. Lexical boosting for exact tokens, roman numerals, and section headers.
+- **Hybrid Retrieval** — FAISS (65% semantic) + BM25 (35% lexical), reranked by a cross-encoder on the top 10. Candidates come from a FAISS pool of `FAISS_CANDIDATE_K` (default `200`) before the `document_id` filter is applied. Lexical boosting for exact tokens, roman numerals, and section headers.
 - **Section-Aware Chunking** — preserves document structure (section headers, semantic blocks) instead of splitting on character count.
 - **LangGraph Agent Loop** — stateful directed graph; an LLM picks the retrieval tool (`vector_search` / `keyword_search` / `summarize_document`) and a downstream evaluator decides whether to answer, retry, or refuse.
 - **Conversational Memory + Query Rewriting** — session history feeds query rewriting to resolve pronouns and implicit references before retrieval.
@@ -159,32 +156,27 @@ Refusal Gate     = Topical Relevance → Hedging Detection → Qualifier-Distanc
 
 ---
 
-## Test Suite
+## Retrieval Evaluation
 
-DocuMind ships with a behavioural test suite anchored to the RBI Annual
-Report 2024-25. Each test category exercises a different contract: valid
-queries must answer correctly with citations, invalid queries must refuse
-cleanly under the strict contract, and Hindi queries verify multilingual
-support end-to-end (including a Devanagari-character assertion that
-prevents silent English fallbacks from passing).
+A frozen 64-query gold set (48 answerable, 16 unanswerable) built from the source PDFs, with spans written from the extracted text and never from retrieval output. Corpus: 4 documents, 331 pages (323 non-empty), 3,395 chunks. The RBI Annual Report (3,319 chunks, 24 answerable queries) is the headline benchmark; the three other documents have 22 to 30 chunks each, so recall there is easy by construction.
 
-| Category | Count | What it proves |
-|---|---|---|
-| Valid English queries (V1–V6) | 6 | System answers correctly when the answer is in the document — including factual extraction, numerical extraction, section-based, cross-section synthesis, summary, and multi-turn reasoning |
-| Invalid English queries (I1–I3) | 3 | System refuses cleanly when the answer is NOT in the document, including the I3 hallucination trap (qualifier-distance grounding) |
-| Hindi queries (H1–H2) | 2 | Multilingual support — both the answer path and the refusal path return Devanagari script |
-| Phase 1 contract tests | (subset) | Strict PDF isolation gate — missing/empty `document_id` is rejected at the controller |
+Metrics: recall@k (fractional and strict for multi-part queries), precision@k, MRR, nDCG@10, bootstrap 95% confidence intervals, and paired bootstrap for comparisons. Reproduce with the commands in [`eval/README.md`](eval/README.md).
 
-```bash
-# Targeted V5 / V6 / I3 (~1 min, ~4 /api/ask calls)
-.\venv\Scripts\python.exe tests\test_v5_v6.py
+What it found:
+- The apparent reranker gain over hybrid without rerank (recall@5 `0.771` to `0.854` on the RBI report) was an artifact: the non-reranked path fetched 20 candidates instead of 40 because of a bug in `search_chunks_fast`. At matched `k=40` on the RBI report, recall@5 is identical (`0.854` vs `0.854`), with `MRR` `0.764` vs `0.740` and `nDCG@10` `0.587` vs `0.560` (non-reranked vs reranked).
+- `search_chunks` took a global top-40 from FAISS and filtered to one document afterwards, starving small documents. The pool is now `FAISS_CANDIDATE_K` (default `200`).
 
-# Full suite (V1-V6 + I1-I3 + H1-H2 + isolation tests)
-.\venv\Scripts\python.exe tests\test_suite.py
-```
+Result of the fix (`hybrid_rerank`, `k=40` to `k=200`, N=24 per subset):
+- RBI report nDCG@10: `0.560` to `0.611` (`+0.050`, paired bootstrap `p=0.013`)
+- Small documents recall@5: `0.854` to `0.979` (not significant, `p=0.076`)
+- Latency: about `+3 ms` per query overall on the non-reranked path (`6.6` to `9.6 ms`; `+4.9 ms` on RBI alone), measured after warmup
+- `search_chunks_fast` now returns at most `k` results (a regression test caught it returning 200)
 
-The full specification of every query, expected behaviour, and pass criteria
-lives in [`tests/test_cases.md`](tests/test_cases.md).
+Limitations:
+- N=24 per subset, so most recall@5 and MRR differences are not statistically significant.
+- Refusal gates were measured offline only (confidence floor and topical gates). The live LLM gates and `/api/ask` end to end were not evaluated.
+- The eval calls the retrieval functions directly, not the LangGraph agent.
+- No Hindi document in the eval corpus.
 
 ---
 
